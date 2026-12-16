@@ -1,0 +1,31 @@
+{
+  "productName": "页见",
+  "version": "0.1.0",
+  "identifier": "dev.yejian.desktop",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "页见",
+        "width": 1080,
+        "height": 760,
+        "minWidth": 640,
+        "minHeight": 380,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 16, "y": 18 },
+        "backgroundColor": "#f6f6f7"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: https: http: yjasset:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "targets": "all"
+  }
+}

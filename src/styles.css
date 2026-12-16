@@ -62,6 +62,7 @@ body {
 
 /* ---------- 顶栏 / 标签页 ---------- */
 
+/* Tauri 用 data-tauri-drag-region 标记可拖动区域，无边框窗口下保留红绿灯让位 */
 .topbar {
   position: relative;
   z-index: 2;
@@ -73,7 +74,7 @@ body {
   flex: 0 0 auto;
   background: var(--bar-bg);
   border-bottom: 1px solid var(--border);
-  -webkit-app-region: drag;
+  user-select: none;
 }
 
 .tabstrip {
@@ -87,7 +88,6 @@ body {
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  -webkit-app-region: drag;
 }
 
 .tabstrip::-webkit-scrollbar {
@@ -95,7 +95,6 @@ body {
 }
 
 .tab {
-  -webkit-app-region: no-drag;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -157,7 +156,6 @@ body {
 }
 
 .icon-btn {
-  -webkit-app-region: no-drag;
   display: grid;
   place-items: center;
   width: 28px;
@@ -190,7 +188,6 @@ body {
 /* ---------- 侧栏展开入口：收起后常驻左边缘 ---------- */
 
 .sidebar-reveal {
-  -webkit-app-region: no-drag;
   display: grid;
   place-items: center;
   flex: 0 0 auto;

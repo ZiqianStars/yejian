@@ -1,56 +1,106 @@
-/* PDF 导出专用：始终使用浅色配色与纸张友好的排版 */
+/* PDF 导出专用（对齐 Electron 版 print.css）：浅色纸张与纸张友好排版
+   仅在 body.printing 时生效，避免影响窗口内阅读样式 */
 
-html,
-body {
-  height: auto;
-  background: #ffffff;
-  overflow: visible;
-}
-
-body {
+body.printing {
   display: block;
-  margin: 0;
-  padding: 0;
+  height: auto;
+  overflow: visible;
+  background: #ffffff;
 }
 
-.markdown-body {
+body.printing .topbar,
+body.printing .sidebar,
+body.printing .sidebar-reveal,
+body.printing .empty,
+body.printing .drop-overlay,
+body.printing .toast {
+  display: none !important;
+}
+
+body.printing .workspace,
+body.printing .content,
+body.printing .viewer {
+  display: block;
+  flex: none;
+  min-height: 0;
+  overflow: visible;
+  height: auto;
+}
+
+body.printing .markdown-body {
   max-width: none;
   margin: 0;
   padding: 0;
   font-size: 15px;
   line-height: 1.7;
+  color: #1f2328;
 }
 
-.markdown-body pre {
+body.printing .markdown-body pre {
   white-space: pre-wrap;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  background: #f6f8fa;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+body.printing .markdown-body pre code {
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+body.printing .markdown-body table {
+  display: table;
+  width: 100%;
+  max-width: 100%;
   overflow: visible;
 }
 
-.markdown-body table {
-  display: table;
-  width: 100%;
-}
-
-.markdown-body table thead {
+body.printing .markdown-body table thead {
   display: table-header-group;
 }
 
-.markdown-body pre,
-.markdown-body table,
-.markdown-body blockquote,
-.markdown-body img {
+body.printing .markdown-body pre,
+body.printing .markdown-body table,
+body.printing .markdown-body blockquote,
+body.printing .markdown-body img {
   break-inside: avoid;
+  page-break-inside: avoid;
 }
 
-.markdown-body h1,
-.markdown-body h2,
-.markdown-body h3,
-.markdown-body h4,
-.markdown-body h5,
-.markdown-body h6 {
+body.printing .markdown-body h1,
+body.printing .markdown-body h2,
+body.printing .markdown-body h3,
+body.printing .markdown-body h4,
+body.printing .markdown-body h5,
+body.printing .markdown-body h6 {
   break-after: avoid;
+  page-break-after: avoid;
 }
 
-.markdown-body a {
+body.printing .markdown-body a {
   text-decoration: none;
+  color: #1f2328;
+}
+
+body.printing .markdown-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+}
+
+/* 分页占位：把会被页边界切开的块推到下一页（createPDF 切片不遵循 break-inside） */
+.pdf-break-spacer {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+@media print {
+  html,
+  body {
+    height: auto;
+    overflow: visible;
+  }
 }

@@ -1,23 +1,13 @@
 {
-  "name": "yejian",
-  "version": "1.0.0",
-  "description": "页见 — 简洁的多标签 Markdown 查看器",
-  "main": "main.js",
+  "name": "yejian-tauri",
+  "private": true,
+  "version": "0.1.0",
+  "description": "页见 Tauri 版",
   "scripts": {
-    "start": "electron ."
+    "dev": "tauri dev",
+    "build": "tauri build"
   },
-  "keywords": [
-    "markdown",
-    "viewer",
-    "electron"
-  ],
-  "license": "MIT",
   "devDependencies": {
-    "electron": "^44.9.3"
-  },
-  "dependencies": {
-    "@highlightjs/cdn-assets": "^11.11.1",
-    "dompurify": "^3.2.6",
-    "marked": "^16.1.1"
+    "@tauri-apps/cli": "^2.9.1"
   }
 }

@@ -1,8 +1,37 @@
+/* 页见 Tauri 版：与 Electron 版功能对齐（标签、侧栏、大纲、全文搜索、最近打开、右键菜单、PDF 导出） */
+
 const CLOSE_ICON =
   '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 2l6 6M8 2l-6 6" /></svg>';
 
 const CARET_ICON =
   '<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3.5 2.2 6.8 5 3.5 7.8" /></svg>';
+
+const TAURI = window.__TAURI__;
+const invoke = TAURI?.core?.invoke;
+const listen = TAURI?.event?.listen;
+
+function trace(message) {
+  try {
+    invoke?.('trace', { message });
+  } catch {
+    // 忽略诊断通道失败
+  }
+}
+
+// Tauri v2 的事件监听受能力（capabilities）权限约束，注册失败时必须留下可观测日志
+function safeListen(event, handler) {
+  if (!listen) return;
+  try {
+    const pending = listen(event, handler);
+    if (pending && typeof pending.catch === 'function') {
+      pending.catch((error) => trace(`listen ${event} failed ${error}`));
+    }
+  } catch (error) {
+    trace(`listen ${event} threw ${error}`);
+  }
+}
+
+window.addEventListener('error', (event) => trace(`js-error ${event.message} @${event.filename}:${event.lineno}`));
 
 const els = {
   tabstrip: document.getElementById('tabstrip'),
@@ -60,6 +89,24 @@ let searchTimer = null;
 let toastTimer = null;
 let locateToken = 0;
 let pendingJump = null;
+let pendingTabId = null;
+
+/* ---------- 后端接口 ---------- */
+
+const api = {
+  openFiles: () => invoke('pick_documents'),
+  readFile: (filePath) => invoke('read_document', { path: filePath }),
+  openFolder: () => invoke('pick_folder'),
+  readFolder: (dir) => invoke('read_folder', { dir }),
+  searchFolder: (dir, query) => invoke('search_folder', { dir, query }),
+  openExternal: (url) => invoke('open_external', { url }),
+  reportSidebarVisibility: (visible) => invoke('set_sidebar_checked', { visible }),
+  showTabMenu: (options) => invoke('show_tab_menu', { path: options.path || '', canCloseOthers: options.canCloseOthers }),
+  showEditMenu: (options) => invoke('show_edit_menu', { hasSelection: options.hasSelection }),
+  copyText: (text) => invoke('copy_text', { text }),
+  loadRecents: () => invoke('recent_load'),
+  saveRecents: (paths) => invoke('recent_save', { paths }),
+};
 
 function activeDocument() {
   return documents.find((doc) => doc.id === activeId) || null;
@@ -69,16 +116,26 @@ function activeDocument() {
 
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
 
-function resolveAssetUrl(src, doc) {
-  if (/^(https?:|data:|yejian-asset:)/i.test(src) || src.startsWith('//') || src.startsWith('#')) {
-    return src;
-  }
-  return `yejian-asset://local/?${new URLSearchParams({ base: dirnameOf(doc.path), src }).toString()}`;
+function dirNameOf(filePath) {
+  const index = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
+  return index > 0 ? filePath.slice(0, index) : filePath;
 }
 
 function baseNameOf(filePath) {
   const index = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
   return index >= 0 ? filePath.slice(index + 1) : filePath;
+}
+
+function assetUrl(base, params) {
+  const search = new URLSearchParams({ base, ...params });
+  return `yjasset://localhost/img?${search.toString()}`;
+}
+
+function resolveAssetUrl(src, doc) {
+  if (/^(https?:|data:|yjasset:)/i.test(src) || src.startsWith('//') || src.startsWith('#')) {
+    return src;
+  }
+  return assetUrl(dirNameOf(doc.path), { src });
 }
 
 // Obsidian 图片嵌入 ![[图片.png|300]] → 标准 Markdown 图片
@@ -91,7 +148,7 @@ function expandWikiEmbeds(content, doc) {
     const alt = baseNameOf(target).replace(/[[\]]/g, '');
     const params = { wiki: target };
     if (width) params.w = width;
-    return `![${alt}](yejian-asset://local/?${new URLSearchParams({ base: dirnameOf(doc.path), ...params }).toString()})`;
+    return `![${alt}](${assetUrl(dirNameOf(doc.path), params)})`;
   });
 }
 
@@ -108,25 +165,24 @@ function renderMarkdown(doc) {
   const rawHtml = marked.parse(source, { gfm: true, breaks: false });
   const safeHtml = DOMPurify.sanitize(rawHtml, {
     USE_PROFILES: { html: true },
-    ALLOWED_URI_REGEXP: /^(?:(?:yejian-asset|file|(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
+    ALLOWED_URI_REGEXP: /^(?:(?:yjasset|file|(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
   });
   const template = document.createElement('template');
   template.innerHTML = safeHtml;
   for (const img of template.content.querySelectorAll('img')) {
     const src = img.getAttribute('src');
     if (src) {
-      if (src.startsWith('yejian-asset://')) {
+      if (src.startsWith('yjasset://')) {
         try {
           const width = new URL(src).searchParams.get('w');
           if (width) img.setAttribute('width', width);
         } catch {
-          // ignore malformed asset url
+          // 忽略畸形资源地址
         }
       } else {
         img.setAttribute('src', resolveAssetUrl(src, doc));
       }
     }
-    img.setAttribute('loading', 'lazy');
   }
   for (const block of template.content.querySelectorAll('pre code')) {
     hljs.highlightElement(block);
@@ -191,7 +247,6 @@ function upsertDocument(doc) {
     id: ++nextId,
     path: doc.path,
     name: doc.name,
-    baseUrl: doc.baseUrl,
     content: doc.content,
     html: renderMarkdown(doc),
     scrollTop: 0,
@@ -247,6 +302,19 @@ function cycleTabs(direction) {
   setActive(target.id);
 }
 
+function closeOtherTabs(id) {
+  const keep = documents.find((doc) => doc.id === id);
+  if (!keep) return;
+  for (const doc of [...documents]) {
+    if (doc.id !== id) closeDocument(doc.id);
+  }
+  if (activeId !== id) setActive(id);
+}
+
+function closeAllTabs() {
+  for (const doc of [...documents]) closeDocument(doc.id);
+}
+
 /* ---------- 最近打开 ---------- */
 
 const RECENTS_LIMIT = 8;
@@ -254,11 +322,11 @@ const RECENTS_LIMIT = 8;
 let recentFiles = [];
 
 function saveRecents() {
-  window.api.saveRecents(recentFiles);
+  api.saveRecents(recentFiles);
 }
 
 async function initRecents() {
-  const stored = await window.api.loadRecents();
+  const stored = await api.loadRecents();
   recentFiles = Array.isArray(stored) ? stored : [];
   renderRecents();
 }
@@ -275,7 +343,7 @@ function rememberRecentPaths(paths) {
 }
 
 function shortDirLabel(filePath) {
-  const segments = dirnameOf(filePath).split('/').filter(Boolean);
+  const segments = dirNameOf(filePath).split('/').filter(Boolean);
   if (segments.length <= 2) return segments.join('/');
   return `…/${segments.slice(-2).join('/')}`;
 }
@@ -309,7 +377,7 @@ function renderRecents() {
 }
 
 async function openRecent(filePath) {
-  const doc = await window.api.readFile(filePath);
+  const doc = await api.readFile(filePath);
   if (!doc) {
     recentFiles = recentFiles.filter((item) => item !== filePath);
     saveRecents();
@@ -323,13 +391,19 @@ async function openRecent(filePath) {
 /* ---------- 打开文件 ---------- */
 
 async function openViaDialog() {
-  const opened = await window.api.openFiles();
-  if (opened && opened.length) addDocuments(opened);
+  trace('openViaDialog start');
+  try {
+    const opened = await api.openFiles();
+    trace(`openViaDialog result ${opened ? opened.length : 'null'}`);
+    if (opened && opened.length) addDocuments(opened);
+  } catch (error) {
+    trace(`openViaDialog error ${error}`);
+  }
 }
 
 async function openPaths(paths) {
   if (!paths.length) return;
-  const opened = await Promise.all(paths.map((filePath) => window.api.readFile(filePath)));
+  const opened = await Promise.all(paths.map((filePath) => api.readFile(filePath)));
   const valid = opened.filter(Boolean);
   if (!valid.length) {
     showToast('无法读取所选文件');
@@ -345,7 +419,7 @@ function setSidebarVisible(visible) {
   sidebar.visible = visible;
   els.sidebar.hidden = !visible;
   els.sidebarReveal.hidden = visible;
-  if (changed) window.api.reportSidebarVisibility(visible);
+  if (changed) api.reportSidebarVisibility(visible);
 }
 
 function showSidebar() {
@@ -377,8 +451,12 @@ function toggleSidebarLock() {
 }
 
 async function openFolderViaDialog() {
-  const folder = await window.api.openFolder();
-  if (folder) applyFolder(folder);
+  try {
+    const folder = await api.openFolder();
+    if (folder) applyFolder(folder);
+  } catch (error) {
+    showToast(`打开文件夹失败：${error}`);
+  }
 }
 
 function applyFolder(folder) {
@@ -394,7 +472,7 @@ function applyFolder(folder) {
 
 async function refreshFolder() {
   if (!sidebar.folder) return;
-  const folder = await window.api.readFolder(sidebar.folder.path);
+  const folder = await api.readFolder(sidebar.folder.path);
   if (!folder) {
     showToast('无法读取文件夹');
     return;
@@ -402,11 +480,6 @@ async function refreshFolder() {
   sidebar.folder = folder;
   if (sidebar.query.trim()) runSearch();
   else renderSidebarBody();
-}
-
-function dirnameOf(filePath) {
-  const index = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
-  return index > 0 ? filePath.slice(0, index) : filePath;
 }
 
 function isInsideFolder(folderPath, filePath) {
@@ -444,7 +517,7 @@ async function syncSidebarToDocument(doc) {
 
   // 搜索进行中保持结果列表稳定，避免跨文件跳转时被目录切换重算掉
   if (!sidebar.locked && !searching && (!sidebar.folder || !isInsideFolder(sidebar.folder.path, doc.path))) {
-    const folder = await window.api.readFolder(dirnameOf(doc.path));
+    const folder = await api.readFolder(dirNameOf(doc.path));
     if (token !== locateToken || !folder) return;
     sidebar.folder = folder;
     sidebar.expanded = new Set();
@@ -694,7 +767,7 @@ async function runSearch() {
   renderSidebarBody();
 
   const results = sidebar.folder
-    ? await window.api.searchFolder(sidebar.folder.path, query)
+    ? await api.searchFolder(sidebar.folder.path, query)
     : searchOpenDocuments(query);
 
   if (token !== searchToken) return;
@@ -704,7 +777,8 @@ async function runSearch() {
 }
 
 function markMatches(root, query) {
-  if (!query) return [];  const lowerQuery = query.toLowerCase();
+  if (!query) return [];
+  const lowerQuery = query.toLowerCase();
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
       node.parentElement?.closest('mark') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
@@ -839,19 +913,146 @@ function renderSidebarBody() {
 
 /* ---------- 导出 PDF ---------- */
 
+function waitForImages(root) {
+  const images = Array.from(root.querySelectorAll('img'));
+  return Promise.all(
+    images.map((img) =>
+      img.complete
+        ? Promise.resolve()
+        : new Promise((resolve) => {
+            const done = () => resolve();
+            img.addEventListener('load', done, { once: true });
+            img.addEventListener('error', done, { once: true });
+            setTimeout(done, 4000);
+          }),
+    ),
+  );
+}
+
+/* 分页质量分析：找出被页边界切开的块级元素（createPDF 切片不遵循 break-inside） */
+function analyzeBreaks(pageHeight, contentTop) {
+  const nodes = Array.from(els.content.querySelectorAll('pre, img, table, blockquote, h1, h2, h3, h4, h5, h6'));
+  const boundaries = [];
+  for (let y = pageHeight; y < els.content.scrollHeight; y += pageHeight) boundaries.push(y);
+
+  const cut = [];
+  for (const node of nodes) {
+    const rect = node.getBoundingClientRect();
+    const top = rect.top + window.scrollY - contentTop;
+    const bottom = rect.bottom + window.scrollY - contentTop;
+    if (bottom - top < 4) continue;
+    const hit = boundaries.find((y) => y > top + 1 && y < bottom - 1);
+    if (hit !== undefined) {
+      cut.push({
+        tag: node.tagName.toLowerCase(),
+        top: Math.round(top),
+        bottom: Math.round(bottom),
+        boundary: Math.round(hit),
+        text: (node.textContent || '').trim().slice(0, 24),
+      });
+    }
+  }
+  return { pageHeight: Math.round(pageHeight), elements: nodes.length, cutCount: cut.length, samples: cut.slice(0, 6) };
+}
+
+function contentTop() {
+  return els.content.getBoundingClientRect().top + window.scrollY;
+}
+
+/* 预分页：把会被页边界切开的块推到下一页，弥补 createPDF 不遵循 break-inside */
+function paginate(pageHeight) {
+  for (let pass = 0; pass < 60; pass += 1) {
+    let changed = false;
+    for (const node of els.content.querySelectorAll('pre, img, table, blockquote')) {
+      const rect = node.getBoundingClientRect();
+      const top = rect.top + window.scrollY - contentTop();
+      const bottom = rect.bottom + window.scrollY - contentTop();
+      if (bottom - top < 4) continue;
+      // 比一整页还高的内容无论如何都要跨页（Chromium 同样按行切开），跳过
+      if (bottom - top > pageHeight - 2) continue;
+      const previous = node.previousElementSibling;
+      if (previous && previous.classList.contains('pdf-break-spacer')) continue;
+      const boundary = Math.ceil(top / pageHeight) * pageHeight;
+      if (boundary > top + 1 && boundary < bottom - 1) {
+        const spacer = document.createElement('div');
+        spacer.className = 'pdf-break-spacer';
+        spacer.style.height = `${Math.ceil(boundary - top + 2)}px`;
+        node.parentNode.insertBefore(spacer, node);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+}
+
+async function exportPdfTo(target) {
+  // A4 可打印区域：595.28 - 43.2*2 = 508.88 CSS px
+  const cssWidth = 595.28 - 86.4;
+  const savedScroll = els.viewer.scrollTop;
+  document.body.classList.add('printing');
+  document.body.style.width = `${cssWidth}px`;
+  window.scrollTo(0, 0);
+  els.viewer.scrollTop = 0;
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  await waitForImages(els.content);
+  const pageHeight = 841.89 - 79.2;
+  const top = contentTop();
+  const before = analyzeBreaks(pageHeight, top);
+  paginate(pageHeight);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const after = analyzeBreaks(pageHeight, top);
+  const cssHeight = Math.max(document.body.scrollHeight, els.content.scrollHeight);
+  const breakAnalysis = {
+    pageHeight: Math.round(pageHeight),
+    elements: after.elements,
+    cutBefore: before.cutCount,
+    cutAfter: after.cutCount,
+    samples: before.samples,
+  };
+
+  await invoke('export_pdf_sliced', { path: target, cssWidth, cssHeight });
+  const deadline = performance.now() + 120000;
+  let result = { ok: false, error: '导出超时' };
+  while (performance.now() < deadline) {
+    const status = await invoke('export_pdf_status');
+    if (status.done) {
+      result = status.result;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  document.body.style.width = '';
+  document.body.classList.remove('printing');
+  for (const spacer of els.content.querySelectorAll('.pdf-break-spacer')) spacer.remove();
+  els.viewer.scrollTop = savedScroll;
+  result.breakAnalysis = breakAnalysis;
+  return result;
+}
+
 async function exportPdf() {
   const doc = activeDocument();
   if (!doc) {
     showToast('请先打开一个文档');
     return;
   }
-  const result = await window.api.exportPdf({
-    html: doc.html,
-    name: doc.name,
-    sourcePath: doc.path,
-  });
-  if (result?.ok) showToast(`已导出 PDF：${result.path}`);
-  else if (result?.error) showToast(`导出失败：${result.error}`);
+  let target = null;
+  try {
+    target = await invoke('pick_pdf_path', { name: doc.name, sourcePath: doc.path });
+  } catch (error) {
+    showToast(`导出失败：${error}`);
+    return;
+  }
+  if (!target) return;
+
+  showToast('正在导出 PDF…');
+  try {
+    const result = await exportPdfTo(target);
+    if (result?.ok) showToast(`已导出 PDF：${result.path}（${result.pages} 页）`);
+    else showToast(`导出失败：${result?.error || '未知错误'}`);
+  } catch (error) {
+    showToast(`导出失败：${error}`);
+  }
 }
 
 /* ---------- 交互 ---------- */
@@ -883,20 +1084,7 @@ function onTabAuxClick(event) {
   }
 }
 
-function closeOtherTabs(id) {
-  const keep = documents.find((doc) => doc.id === id);
-  if (!keep) return;
-  for (const doc of [...documents]) {
-    if (doc.id !== id) closeDocument(doc.id);
-  }
-  if (activeId !== id) setActive(id);
-}
-
-function closeAllTabs() {
-  for (const doc of [...documents]) closeDocument(doc.id);
-}
-
-async function onTabContextMenu(event) {
+function onTabContextMenu(event) {
   const tab = event.target.closest('.tab');
   if (!tab) return;
   event.preventDefault();
@@ -904,18 +1092,37 @@ async function onTabContextMenu(event) {
   const doc = documents.find((entry) => entry.id === id);
   if (!doc) return;
 
-  const action = await window.api.showTabMenu({ canCloseOthers: documents.length > 1, path: doc.path });
-  if (action === 'copied-path') showToast('已复制文件路径');
-  else if (action === 'close') closeDocument(id);
-  else if (action === 'others') closeOtherTabs(id);
-  else if (action === 'all') closeAllTabs();
+  pendingTabId = id;
+  api.showTabMenu({ canCloseOthers: documents.length > 1, path: doc.path });
+}
+
+function applyTabMenuCommand(command) {
+  const id = pendingTabId;
+  pendingTabId = null;
+  if (command === 'copied-path') showToast('已复制文件路径');
+  else if (command === 'close' && id !== null) closeDocument(id);
+  else if (command === 'others' && id !== null) closeOtherTabs(id);
+  else if (command === 'all') closeAllTabs();
 }
 
 function onViewerContextMenu(event) {
   const selection = window.getSelection();
   const hasSelection = Boolean(selection && String(selection).trim());
   event.preventDefault();
-  window.api.showEditMenu({ hasSelection, isEditable: false });
+  api.showEditMenu({ hasSelection });
+}
+
+function applyEditMenuCommand(command) {
+  if (command === 'copy') {
+    const text = String(window.getSelection() || '');
+    if (text) api.copyText(text);
+  } else if (command === 'selectAll') {
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(els.content);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
 }
 
 function onContentClick(event) {
@@ -924,7 +1131,7 @@ function onContentClick(event) {
   const href = link.getAttribute('href');
   if (!href || href.startsWith('#')) return;
   event.preventDefault();
-  if (/^(https?:\/\/|mailto:)/i.test(href)) window.api.openExternal(href);
+  if (/^(https?:\/\/|mailto:)/i.test(href)) api.openExternal(href);
 }
 
 function onSearchInput() {
@@ -951,38 +1158,53 @@ function focusSearch() {
   els.searchInput.select();
 }
 
+/* 窗口内其余区域的右键交给系统默认行为会弹出 WKWebView 自带菜单，
+   这里仅在输入框/可编辑区域保留原生菜单，其余屏蔽 */
+function suppressStrayContextMenu(event) {
+  if (event.target.closest('input, textarea, [contenteditable="true"]')) return;
+  if (event.target.closest('.tab') || els.viewer.contains(event.target)) return;
+  event.preventDefault();
+}
+
 function setupDragAndDrop() {
-  let depth = 0;
-  const hasFiles = (event) => Array.from(event.dataTransfer?.types || []).includes('Files');
-
-  window.addEventListener('dragenter', (event) => {
-    if (!hasFiles(event)) return;
-    event.preventDefault();
-    depth += 1;
-    els.dropOverlay.classList.add('is-visible');
-  });
-
-  window.addEventListener('dragover', (event) => {
-    if (!hasFiles(event)) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
-  });
-
-  window.addEventListener('dragleave', (event) => {
-    if (!hasFiles(event)) return;
-    depth = Math.max(0, depth - 1);
-    if (depth === 0) els.dropOverlay.classList.remove('is-visible');
-  });
-
-  window.addEventListener('drop', async (event) => {
-    event.preventDefault();
-    depth = 0;
+  if (!listen) return;
+  safeListen('tauri://drag-enter', () => els.dropOverlay.classList.add('is-visible'));
+  safeListen('tauri://drag-over', () => els.dropOverlay.classList.add('is-visible'));
+  safeListen('tauri://drag-leave', () => els.dropOverlay.classList.remove('is-visible'));
+  safeListen('tauri://drag-drop', (event) => {
     els.dropOverlay.classList.remove('is-visible');
-    const paths = Array.from(event.dataTransfer?.files || [])
-      .map((file) => window.api.pathForFile(file))
-      .filter(Boolean);
-    await openPaths(paths);
+    const paths = (event.payload?.paths || []).filter(Boolean);
+    if (paths.length) openPaths(paths);
   });
+}
+
+function setupMenuEvents() {
+  if (!listen) return;
+  safeListen('menu:open', () => {
+    trace('menu:open');
+    openViaDialog();
+  });
+  safeListen('menu:open-folder', openFolderViaDialog);
+  safeListen('menu:export-pdf', exportPdf);
+  safeListen('menu:toggle-sidebar', toggleSidebar);
+  safeListen('menu:focus-search', focusSearch);
+  safeListen('menu:reload', () => location.reload());
+  safeListen('tab-menu:command', (event) => applyTabMenuCommand(event.payload));
+  safeListen('edit-menu:command', (event) => applyEditMenuCommand(event.payload));
+}
+
+/* Ctrl+Tab：WKWebView 不会吞掉该键位，直接 JS 拦截即可（Electron 需 before-input-event） */
+function setupTabKeys() {
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (!event.ctrlKey || event.key !== 'Tab' || event.altKey || event.metaKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cycleTabs(event.shiftKey ? -1 : 1);
+    },
+    true,
+  );
 }
 
 function init() {
@@ -1017,18 +1239,7 @@ function init() {
   els.tabstrip.addEventListener('contextmenu', onTabContextMenu);
   els.viewer.addEventListener('click', onContentClick);
   els.viewer.addEventListener('contextmenu', onViewerContextMenu);
-
-  window.api.onCycleTabs(cycleTabs);
-  window.api.onOpenRequest(openViaDialog);
-  window.api.onOpenPaths(openPaths);
-  window.api.onOpenFolderRequest(openFolderViaDialog);
-  window.api.onExportPdfRequest(exportPdf);
-  window.api.onToggleSidebar(toggleSidebar);
-  window.api.onFocusSearch(focusSearch);
-  window.api.onFolderLoad(async (dir) => {
-    const folder = await window.api.readFolder(dir);
-    if (folder) applyFolder(folder);
-  });
+  window.addEventListener('contextmenu', suppressStrayContextMenu);
 
   sidebar.visible = true;
   els.sidebar.hidden = false;
@@ -1039,6 +1250,135 @@ function init() {
   renderRecents();
   initRecents();
   setupDragAndDrop();
+  setupMenuEvents();
+  setupTabKeys();
 }
 
-init();
+/* ---------- 自检（YEJIAN_SELFTEST=1 时自动跑一遍并退出） ---------- */
+
+function countNodes(nodes, kind) {
+  let total = 0;
+  for (const node of nodes || []) {
+    if (node.type === kind) total += 1;
+    if (node.children) total += countNodes(node.children, kind);
+  }
+  return total;
+}
+
+async function runSelftest(config) {
+  const report = { steps: [] };
+  const step = (name, data) => report.steps.push({ name, ...data });
+
+  const folder = await api.readFolder(config.fixtureDir);
+  step('folder', {
+    path: folder?.path,
+    rootChildren: folder?.children?.length || 0,
+    dirs: countNodes(folder?.children, 'dir'),
+    files: countNodes(folder?.children, 'file'),
+  });
+
+  if (folder) {
+    applyFolder(folder);
+    const firstDir = folder.children.find((node) => node.type === 'dir');
+    if (firstDir) sidebar.expanded.add(firstDir.path);
+    renderSidebarBody();
+    step('treeRender', {
+      rows: els.sidebarBody.querySelectorAll('.tree-row').length,
+      files: els.sidebarBody.querySelectorAll('.tree-file').length,
+      dirs: els.sidebarBody.querySelectorAll('.tree-dir').length,
+    });
+  }
+
+  const fixtureDoc = await api.readFile(config.fixtureDoc);
+  const printDoc = await api.readFile(config.printDoc);
+  const docs = [fixtureDoc, printDoc].filter(Boolean);
+  step('documents', { count: docs.length, names: docs.map((doc) => doc.name) });
+  addDocuments(docs);
+
+  const images = {};
+  for (const doc of documents) {
+    setActive(doc.id);
+    await waitForImages(els.content);
+    images[doc.name] = Array.from(els.content.querySelectorAll('img')).map((img) => ({
+      width: img.naturalWidth,
+      height: img.naturalHeight,
+      src: img.getAttribute('src'),
+    }));
+  }
+  step('images', images);
+
+  if (documents[0]) setActive(documents[0].id);
+
+  const headings = els.content.querySelectorAll('h1, h2, h3, h4, h5, h6').length;
+  renderOutline();
+  step('outline', { headings, rows: els.outlineBody.querySelectorAll('.outline-row').length });
+
+  const results = await api.searchFolder(config.fixtureDir, '图片');
+  step('search', { count: results.length, first: results[0] || null });
+
+  if (results.length) {
+    sidebar.folder = folder;
+    sidebar.query = '图片';
+    sidebar.results = results;
+    renderSidebarBody();
+    await openSearchResult(results[0]);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    step('searchJump', {
+      opened: activeDocument()?.path === results[0].path,
+      resultRows: els.sidebarBody.querySelectorAll('.result').length,
+      marks: els.content.querySelectorAll('mark.search-hit').length,
+      current: els.content.querySelectorAll('mark.search-hit.is-current').length,
+    });
+    sidebar.query = '';
+    sidebar.results = [];
+    sidebar.hitKey = '';
+    clearSearchMarks(els.content);
+    renderSidebarBody();
+  }
+
+  const originalRecents = await api.loadRecents();
+  await api.saveRecents([config.fixtureDoc]);
+  const storedRecents = await api.loadRecents();
+  await api.saveRecents(originalRecents);
+  step('recents', { saved: storedRecents, restored: await api.loadRecents() });
+
+  const before = activeId;
+  cycleTabs(1);
+  const after = activeId;
+  cycleTabs(-1);
+  step('tabs', { before, after, restored: activeId === before, total: documents.length });
+
+  step('contextMenuBuild', await invoke('selftest_context_menu'));
+
+  const pdfTarget = `${config.pdfDir}/yejian-tauri-selftest.pdf`;
+  try {
+    const printEntry = documents.find((doc) => doc.path === config.printDoc);
+    if (printEntry) setActive(printEntry.id);
+    report.pdf = await exportPdfTo(pdfTarget);
+  } catch (error) {
+    report.pdf = { ok: false, error: String(error) };
+  }
+
+  await invoke('selftest_report', { payload: JSON.stringify(report, null, 2) });
+}
+
+async function boot() {
+  init();
+  if (!invoke) {
+    showToast('未找到 Tauri 运行时，请通过 tauri dev 启动');
+    return;
+  }
+  trace('boot');
+  const config = await invoke('selftest_config');
+  if (config.enabled) {
+    trace('selftest start');
+    try {
+      await runSelftest(config);
+    } catch (error) {
+      trace(`selftest failed ${error}`);
+      await invoke('selftest_report', { payload: JSON.stringify({ ok: false, error: String(error) }) });
+    }
+  }
+}
+
+boot();

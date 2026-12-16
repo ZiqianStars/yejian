@@ -1,13 +1,15 @@
 # 依赖
 node_modules/
 
-# 构建与打包产物
+# Tauri / Rust 构建产物
+src-tauri/target/
+src-tauri/gen/
+
+# 前端打包产物
 dist/
 out/
 build/
 release/
-*.dmg
-*.zip
 
 # 日志与临时文件
 *.log

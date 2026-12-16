@@ -3,16 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'none'; script-src file:; style-src file: 'unsafe-inline'; img-src file: data: https: http: yejian-asset:; font-src file: data:;" />
+    content="default-src 'self'; img-src 'self' data: https: http: yjasset:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:;" />
   <title>页见</title>
   <link rel="stylesheet" href="vendor/hljs-github.min.css" />
   <link rel="stylesheet" href="vendor/hljs-github-dark.min.css" media="(prefers-color-scheme: dark)" />
   <link rel="stylesheet" href="markdown.css" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="print.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="tabstrip" id="tabstrip"></div>
+  <header class="topbar" data-tauri-drag-region>
+    <div class="tabstrip" id="tabstrip" data-tauri-drag-region></div>
     <button class="icon-btn" id="openButton" type="button" title="打开 Markdown 文件" aria-label="打开 Markdown 文件">
       <svg width="15" height="15" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
         <path d="M7 2.5v9M2.5 7h9" />
