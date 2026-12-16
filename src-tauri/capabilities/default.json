@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "页见主窗口默认能力：允许核心事件监听与窗口操作",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
 }
