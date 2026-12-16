@@ -565,6 +565,8 @@ fn build_menu(app: &mut tauri::App<Wry>) -> tauri::Result<()> {
     )?;
     let view_separator = PredefinedMenuItem::separator(app)?;
     let reload = MenuItem::with_id(app, "menu:reload", "重新加载", true, Some("CmdOrCtrl+R"))?;
+    // WebView 开发者工具只在 debug 构建可用（release 未启用 tauri 的 devtools feature）
+    #[cfg(debug_assertions)]
     let devtools = MenuItem::with_id(
         app,
         "menu:devtools",
@@ -578,23 +580,18 @@ fn build_menu(app: &mut tauri::App<Wry>) -> tauri::Result<()> {
     let zoom_out = PredefinedMenuItem::zoom_out(app, Some("缩小"))?;
     let view_separator_end = PredefinedMenuItem::separator(app)?;
     let fullscreen = PredefinedMenuItem::fullscreen(app, Some("进入全屏"))?;
-    let view_menu = Submenu::with_items(
-        app,
-        "视图",
-        true,
-        &[
-            &sidebar,
-            &view_separator,
-            &reload,
-            &devtools,
-            &view_separator_bottom,
-            &actual_size,
-            &zoom_in,
-            &zoom_out,
-            &view_separator_end,
-            &fullscreen,
-        ],
-    )?;
+    let mut view_items: Vec<&dyn tauri::menu::IsMenuItem<Wry>> = vec![&sidebar, &view_separator, &reload];
+    #[cfg(debug_assertions)]
+    view_items.push(&devtools);
+    view_items.extend([
+        &view_separator_bottom as &dyn tauri::menu::IsMenuItem<Wry>,
+        &actual_size,
+        &zoom_in,
+        &zoom_out,
+        &view_separator_end,
+        &fullscreen,
+    ]);
+    let view_menu = Submenu::with_items(app, "视图", true, &view_items)?;
 
     let menu = Menu::with_items(app, &[&app_menu, &file_menu, &edit_menu, &view_menu])?;
     app.set_menu(menu)?;
@@ -743,6 +740,7 @@ fn main() {
                     let _ = app.emit(id, ());
                 }
                 "menu:devtools" => {
+                    #[cfg(debug_assertions)]
                     if let Some(window) = app.get_webview_window("main") {
                         window.open_devtools();
                     }
