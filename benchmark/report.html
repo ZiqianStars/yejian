@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>页见 · Electron → Rust + Tauri 迁移实测对比</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --ink: #1d2129;
+    --muted: #667085;
+    --line: #e6e8ec;
+    --electron: #6b7cff;
+    --tauri: #22a06b;
+    --accent: #4f5bd5;
+    --warn: #b54708;
+    --warn-bg: #fffaeb;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro SC", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 1080px; margin: 0 auto; padding: 48px 28px 72px; }
+  header.hero {
+    background: linear-gradient(135deg, #22263a 0%, #363b5c 55%, #3f4a8a 100%);
+    color: #fff;
+    border-radius: 20px;
+    padding: 42px 40px 36px;
+    box-shadow: 0 18px 40px rgba(30, 36, 70, 0.18);
+  }
+  .eyebrow { font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; opacity: 0.72; }
+  h1 { margin: 10px 0 10px; font-size: 34px; line-height: 1.25; font-weight: 700; letter-spacing: -0.01em; }
+  .subtitle { margin: 0; font-size: 15px; opacity: 0.82; max-width: 760px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 22px; font-size: 12.5px; opacity: 0.75; }
+  .meta span::before { content: "· "; }
+  .meta span:first-child::before { content: ""; }
+
+  .summary {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    margin: 22px 0 6px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px 18px 14px;
+  }
+  .card .label { font-size: 12px; color: var(--muted); }
+  .card .value { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin: 4px 0 2px; }
+  .card .delta { font-size: 12.5px; color: var(--tauri); font-weight: 600; }
+  .card .delta.neg { color: #b42318; }
+
+  section { margin-top: 44px; }
+  h2 {
+    font-size: 22px;
+    margin: 0 0 6px;
+    letter-spacing: -0.01em;
+    display: flex; align-items: baseline; gap: 10px;
+  }
+  h2 .no { font-size: 13px; color: var(--accent); font-weight: 700; letter-spacing: 0.08em; }
+  .lead { color: var(--muted); font-size: 14px; margin: 0 0 18px; max-width: 900px; }
+  h3 { font-size: 15px; margin: 26px 0 8px; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 22px 24px;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: 0.02em; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: none; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px; font-weight: 600; }
+  .tag.e { background: #eef0ff; color: #3d49c9; }
+  .tag.t { background: #e9f8f0; color: #147a4d; }
+
+  .bars { display: grid; gap: 10px; margin-top: 14px; }
+  .bar-row { display: grid; grid-template-columns: 108px 1fr 110px; align-items: center; gap: 12px; font-size: 13px; }
+  .bar-row .name { color: var(--muted); }
+  .track { height: 22px; background: #f1f2f6; border-radius: 7px; overflow: hidden; }
+  .fill { height: 100%; border-radius: 7px; }
+  .fill.e { background: linear-gradient(90deg, #8592ff, #6674ee); }
+  .fill.t { background: linear-gradient(90deg, #4cc38a, #1f9d63); }
+  .bar-row .val { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .note {
+    background: var(--warn-bg);
+    border: 1px solid #fedf89;
+    color: #7a2e0e;
+    border-radius: 12px;
+    padding: 14px 16px;
+    font-size: 13px;
+  }
+  .note b { color: #93370d; }
+  ul.clean { margin: 8px 0 0; padding-left: 20px; }
+  ul.clean li { margin: 5px 0; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    background: #f2f3f7;
+    padding: 1px 5px;
+    border-radius: 5px;
+  }
+  .foot { margin-top: 46px; color: var(--muted); font-size: 12px; }
+  .kpi-note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  @media (max-width: 860px) {
+    .summary { grid-template-columns: 1fr 1fr; }
+    .grid2 { grid-template-columns: 1fr; }
+    .bar-row { grid-template-columns: 82px 1fr 92px; }
+  }
+  @media print {
+    body { background: #fff; }
+    .page { padding: 0; max-width: none; }
+    header.hero { box-shadow: none; }
+    section { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="hero">
+    <div class="eyebrow">Engineering Benchmark · 页见 / Yejian</div>
+    <h1>Electron → Rust + Tauri 迁移实测对比</h1>
+    <p class="subtitle">
+      同一台机器、同一批真实 Markdown 文档、同一窗口尺寸下的实测结果。所有数字来自本机运行，不使用估算值；
+      测量方法、样本与局限在文末逐项说明。
+    </p>
+    <div class="meta">
+      <span>2026-12-21</span>
+      <span>macOS 27.2.1（26B131）</span>
+      <span>Apple M2 / 16 GB / arm64</span>
+      <span>Electron 44.12.2</span>
+      <span>Tauri 2.13.1（wry 0.58.2）</span>
+      <span>窗口 1080 × 760</span>
+    </div>
+  </header>
+
+  <div class="summary">
+    <div class="card">
+      <div class="label">安装包（dmg）</div>
+      <div class="value">3.39 MB</div>
+      <div class="delta">比 Electron 小 42.3×（−97.6%）</div>
+    </div>
+    <div class="card">
+      <div class="label">安装后磁盘占用</div>
+      <div class="value">10.6 MiB</div>
+      <div class="delta">比 Electron 小 27.7×（−96.4%）</div>
+    </div>
+    <div class="card">
+      <div class="label">空闲内存（RSS）</div>
+      <div class="value">186 MB</div>
+      <div class="delta">比 Electron 少 55.6%</div>
+    </div>
+    <div class="card">
+      <div class="label">全文搜索（纯检索）</div>
+      <div class="value">47 ms</div>
+      <div class="delta">比 Electron 快 1.8×</div>
+    </div>
+  </div>
+
+  <section>
+    <h2><span class="no">01</span> 结论先行</h2>
+    <p class="lead">
+      迁移的收益非常集中：<strong>分发体积与安装占用下降一个数量级，空闲内存接近减半</strong>；
+      但首屏内容出现时间几乎持平，端到端搜索被 220 ms 输入防抖掩盖，PDF 则因两版导出实现不同而不可直接等价比较。
+    </p>
+    <div class="panel">
+      <table>
+        <thead><tr><th>维度</th><th class="num">Electron</th><th class="num">Tauri</th><th class="num">变化</th><th>解读</th></tr></thead>
+        <tbody>
+          <tr><td>dmg 安装镜像</td><td class="num">136.66 MiB</td><td class="num">3.23 MiB</td><td class="num">−97.6%</td><td>不再随包分发 Chromium</td></tr>
+          <tr><td>.app 安装占用</td><td class="num">294.1 MiB</td><td class="num">10.61 MiB</td><td class="num">−96.4%</td><td>文件数 258 → 4</td></tr>
+          <tr><td>空闲内存</td><td class="num">419.5 MB</td><td class="num">186.2 MB</td><td class="num">−55.6%</td><td>4 进程 → 1 应用进程 + 3 个系统 WebKit 进程</td></tr>
+          <tr><td>打开 10 个长文档后</td><td class="num">494.7 MB</td><td class="num">302.4 MB</td><td class="num">−38.9%</td><td>Rust 版增长更快，但绝对值仍明显更低</td></tr>
+          <tr><td>首屏内容首帧</td><td class="num">463 ms</td><td class="num">448 ms</td><td class="num">−3%</td><td>基本持平</td></tr>
+          <tr><td>首屏稳定</td><td class="num">1051 ms</td><td class="num">849 ms</td><td class="num">−19%</td><td>窗口更早出现，整体收敛更快</td></tr>
+          <tr><td>核心检索（1079 文件 / 10.2 MB）</td><td class="num">86 ms</td><td class="num">47 ms</td><td class="num">−45%</td><td>Rust 扫描与解码更快</td></tr>
+          <tr><td>端到端搜索（含防抖与渲染）</td><td class="num">725 ms</td><td class="num">712 ms</td><td class="num">−2%</td><td>220 ms 防抖 + 121 条结果渲染占主导</td></tr>
+          <tr><td>PDF 导出（确认保存 → 落盘）</td><td class="num">1604 ms / 40 页</td><td class="num">2907 ms / 62 页</td><td class="num">实现不同</td><td>Tauri 为逐屏切片合成，页数与文件体积不同</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="no">02</span> 语言与代码构成</h2>
+    <p class="lead">
+      统计对象为两版仓库的首方源码（不含 <code>node_modules</code>、构建产物与第三方 vendor）。行数为物理行数，括号内为非空行。
+      Electron 版取自初始提交 <code>3038352</code>；Tauri 版为当前 <code>main</code>（v0.1.1）。
+    </p>
+
+    <div class="panel">
+      <table>
+        <thead><tr><th>语言 / 角色</th><th class="num">Electron 文件数</th><th class="num">Electron 行数</th><th class="num">Tauri 文件数</th><th class="num">Tauri 行数</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>主进程 / 后端逻辑</td>
+            <td class="num">2</td><td class="num">812 <span style="color:#98a2b3">(741)</span></td>
+            <td class="num">4</td><td class="num">1308 <span style="color:#98a2b3">(1190)</span></td>
+            <td>JS <code>main.js + preload.js</code> → Rust <code>main.rs + assets.rs + pdf.rs + build.rs</code></td>
+          </tr>
+          <tr>
+            <td>渲染层脚本</td>
+            <td class="num">1</td><td class="num">1044 <span style="color:#98a2b3">(912)</span></td>
+            <td class="num">1</td><td class="num">1384 <span style="color:#98a2b3">(1218)</span></td>
+            <td>Tauri 版含约 120 行自检/诊断代码（仅 <code>YEJIAN_SELFTEST=1</code> 时运行）</td>
+          </tr>
+          <tr>
+            <td>HTML</td>
+            <td class="num">2</td><td class="num">142 <span style="color:#98a2b3">(134)</span></td>
+            <td class="num">1</td><td class="num">129 <span style="color:#98a2b3">(121)</span></td>
+            <td>Electron 多一个 <code>print.html</code> 用于 PDF 打印窗口</td>
+          </tr>
+          <tr>
+            <td>CSS</td>
+            <td class="num">3</td><td class="num">978 <span style="color:#98a2b3">(836)</span></td>
+            <td class="num">3</td><td class="num">1025 <span style="color:#98a2b3">(878)</span></td>
+            <td>Tauri 的 <code>print.css</code> 从 56 行增至 106 行，服务切片导出</td>
+          </tr>
+          <tr>
+            <td>JSON / TOML 配置</td>
+            <td class="num">1</td><td class="num">19</td>
+            <td class="num">2</td><td class="num">约 70</td>
+            <td><code>package.json</code> → <code>Cargo.toml + tauri.conf.json</code></td>
+          </tr>
+          <tr>
+            <td><strong>首方合计</strong></td>
+            <td class="num"><strong>9</strong></td><td class="num"><strong>2976 <span style="color:#98a2b3">(2623)</span></strong></td>
+            <td class="num"><strong>11</strong></td><td class="num"><strong>3846 <span style="color:#98a2b3">(3407)</span></strong></td>
+            <td>总量 +870 行（+29%），主要来自 Rust 侧</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="kpi-note">
+        另有两版共用的第三方 vendor：<code>marked</code>、<code>DOMPurify</code>、<code>highlight.js</code> 及两份主题 CSS，共 5 个文件、212 KB（压缩后）。
+        它们不计入首方代码。两版均为 x86 之外的原生 arm64 构建。
+      </p>
+    </div>
+
+    <h3>最值得注意的变化：后端代码量 +60%</h3>
+    <div class="panel">
+      <div class="grid2">
+        <div>
+          <table>
+            <thead><tr><th>后端/主进程</th><th class="num">行数</th></tr></thead>
+            <tbody>
+              <tr><td>Electron <code>main.js</code></td><td class="num">786</td></tr>
+              <tr><td>Electron <code>preload.js</code></td><td class="num">26</td></tr>
+              <tr><td><strong>Electron 合计</strong></td><td class="num"><strong>812</strong></td></tr>
+              <tr><td>Tauri <code>main.rs</code></td><td class="num">797</td></tr>
+              <tr><td>Tauri <code>assets.rs</code></td><td class="num">305</td></tr>
+              <tr><td>Tauri <code>pdf.rs</code></td><td class="num">198</td></tr>
+              <tr><td>Tauri <code>build.rs</code></td><td class="num">8</td></tr>
+              <tr><td><strong>Tauri 合计</strong></td><td class="num"><strong>1308</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="note">
+          <b>为什么会多出来 496 行？</b>
+          <ul class="clean">
+            <li>目录遍历、全文搜索、图片协议解析需在 Rust 侧重写；</li>
+            <li>PDF 切片导出要直接调用 WKWebView / CGPDFContext（<code>pdf.rs</code>，含 Objective-C 消息发送与 FFI）；</li>
+            <li>原生菜单、对话框、剪贴板等原先由 Electron 内置能力承担，现在要逐项实现；</li>
+            <li>此外还有自检与诊断命令（约 30–40 行），属于工程保障代码。</li>
+          </ul>
+          代码变多换来的是运行时不再携带 Chromium 与 Node。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="no">03</span> 包体积与安装占用</h2>
+    <p class="lead">
+      Electron 版使用 <code>@electron/packager</code> 打包（asar，arm64，Electron 44.12.2），dmg 由 <code>hdiutil</code> UDZO 本机生成；
+      Tauri 版使用仓库现成的 v0.1.1 发布产物（dmg / app.zip）。安装占用为把 <code>.app</code> 复制到独立目录后 <code>du -sk</code> 的实测值。
+    </p>
+
+    <div class="panel">
+      <div class="bars">
+        <div class="bar-row"><div class="name">dmg 镜像</div><div class="track"><div class="fill e" style="width:100%"></div></div><div class="val">136.66 MiB</div></div>
+        <div class="bar-row"><div class="name"></div><div class="track"><div class="fill t" style="width:2.36%"></div></div><div class="val">3.23 MiB</div></div>
+        <div class="bar-row"><div class="name">.app 占用</div><div class="track"><div class="fill e" style="width:100%"></div></div><div class="val">294.1 MiB</div></div>
+        <div class="bar-row"><div class="name"></div><div class="track"><div class="fill t" style="width:3.61%"></div></div><div class="val">10.61 MiB</div></div>
+      </div>
+      <table style="margin-top:18px">
+        <thead><tr><th>项目</th><th class="num">Electron</th><th class="num">Tauri</th><th class="num">比值</th></tr></thead>
+        <tbody>
+          <tr><td>dmg 文件</td><td class="num">143,297,811 B（136.66 MiB）</td><td class="num">3,386,754 B（3.23 MiB）</td><td class="num">42.3×</td></tr>
+          <tr><td>压缩包（zip）</td><td class="num">未生成</td><td class="num">2,960,709 B（2.82 MiB）</td><td class="num">—</td></tr>
+          <tr><td>解压 / 安装后 .app</td><td class="num">308,387,840 B（294.1 MiB）</td><td class="num">11,124,736 B（10.61 MiB）</td><td class="num">27.7×</td></tr>
+          <tr><td>应用自有资源</td><td class="num">app.asar 6.48 MiB</td><td class="num">可执行文件 10.58 MiB（内嵌前端）</td><td class="num">0.61×</td></tr>
+          <tr><td>运行时大头</td><td class="num">Electron Framework ≈ 286 MiB</td><td class="num">无独立运行时（静态链接）</td><td class="num">—</td></tr>
+          <tr><td>文件数</td><td class="num">258</td><td class="num">4</td><td class="num">64.5×</td></tr>
+        </tbody>
+      </table>
+      <p class="kpi-note">
+        一个容易忽略的事实：<strong>应用“自己的代码 + 资源”并没有变小</strong>（Electron asar 6.48 MiB vs Tauri 可执行文件 10.58 MiB），
+        体积收益几乎全部来自“不再打包 Chromium / Node”。Tauri 二进制更大，是因为 Rust 运行时与前端资源被静态编进单文件。
+      </p>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="no">04</span> 性能实测</h2>
+    <p class="lead">
+      三个性能维度均使用相同窗口尺寸（1080 × 760）、相同文档、同一台机器。每个场景重复 3–5 次，报告样本与中位数。
+      机器未做系统缓存清理（无 root 权限执行 <code>purge</code>），因此冷启动采用“应用已退出、文件缓存已热”的重复运行数据。
+    </p>
+
+    <h3>4.1 冷启动：窗口 vs 首屏内容 vs 首屏稳定</h3>
+    <div class="panel">
+      <table>
+        <thead><tr><th>阶段</th><th class="num">Electron（中位数，n=5）</th><th class="num">Tauri（中位数，n=5）</th><th class="num">变化</th></tr></thead>
+        <tbody>
+          <tr><td>窗口出现</td><td class="num">463 ms</td><td class="num">292 ms</td><td class="num">−37%</td></tr>
+          <tr><td>首屏内容首帧</td><td class="num">463 ms</td><td class="num">448 ms</td><td class="num">−3%</td></tr>
+          <tr><td>首屏稳定（连续 300 ms 无变化）</td><td class="num">1051 ms</td><td class="num">849 ms</td><td class="num">−19%</td></tr>
+        </tbody>
+      </table>
+      <div class="bars" style="margin-top:18px">
+        <div class="bar-row"><div class="name">窗口出现</div><div class="track"><div class="fill e" style="width:100%"></div></div><div class="val">E 463 ms</div></div>
+        <div class="bar-row"><div class="name"></div><div class="track"><div class="fill t" style="width:63%"></div></div><div class="val">T 292 ms</div></div>
+        <div class="bar-row"><div class="name">首屏首帧</div><div class="track"><div class="fill e" style="width:100%"></div></div><div class="val">E 463 ms</div></div>
+        <div class="bar-row"><div class="name"></div><div class="track"><div class="fill t" style="width:97%"></div></div><div class="val">T 448 ms</div></div>
+        <div class="bar-row"><div class="name">首屏稳定</div><div class="track"><div class="fill e" style="width:100%"></div></div><div class="val">E 1051 ms</div></div>
+        <div class="bar-row"><div class="name"></div><div class="track"><div class="fill t" style="width:81%"></div></div><div class="val">T 849 ms</div></div>
+      </div>
+      <p class="kpi-note">
+        Electron 的窗口配置为 <code>show:false</code>，在 <code>ready-to-show</code> 后才显示，所以“窗口出现”≈“首帧”；
+        Tauri 先显示原生窗口、再渲染 WebView，因此窗口更早，但首帧时间与 Electron 基本一致。
+        两版首帧差异只有约 15 ms，属于同一量级；真正的差别在“首屏稳定”之前的那段时间。
+      </p>
+    </div>
+
+    <h3>4.2 内存：空闲 vs 打开 10 个长文档</h3>
+    <div class="panel">
+      <table>
+        <thead><tr><th>场景</th><th class="num">Electron</th><th class="num">Tauri</th><th class="num">变化</th><th>进程构成</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>启动后空闲 10 s</td>
+            <td class="num">419.5 MB</td>
+            <td class="num">186.2 MB</td>
+            <td class="num">−55.6%</td>
+            <td>E：主进程 + GPU + 2 个 utility/renderer；T：应用 105.1 MB + WebKit 81.1 MB</td>
+          </tr>
+          <tr>
+            <td>打开 10 个长文档</td>
+            <td class="num">494.7 MB</td>
+            <td class="num">302.4 MB</td>
+            <td class="num">−38.9%</td>
+            <td>E：+75.2 MB；T：+116.2 MB（WebContent 增长最明显）</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="bars" style="margin-top:18px">
+        <div class="bar-row"><div class="name">空闲 · Electron</div><div class="track"><div class="fill e" style="width:85%"></div></div><div class="val">419.5 MB</div></div>
+        <div class="bar-row"><div class="name">空闲 · Tauri</div><div class="track"><div class="fill t" style="width:38%"></div></div><div class="val">186.2 MB</div></div>
+        <div class="bar-row"><div class="name">10 文档 · Electron</div><div class="track"><div class="fill e" style="width:100%"></div></div><div class="val">494.7 MB</div></div>
+        <div class="bar-row"><div class="name">10 文档 · Tauri</div><div class="track"><div class="fill t" style="width:61%"></div></div><div class="val">302.4 MB</div></div>
+      </div>
+      <p class="kpi-note">
+        Tauri 在空闲时的优势最大（约 233 MB）；随着文档增加，WebKit 渲染进程的内存增长更快，
+        但打开 10 个 16–70 KB 的真实文档时仍比 Electron 少约 192 MB。样本文档合计约 240 KB，均为真实中文笔记。
+      </p>
+    </div>
+
+    <h3>4.3 全文搜索：端到端 vs 纯检索</h3>
+    <p class="lead" style="margin-bottom:12px">
+      语料为 1,079 个真实 Markdown 文件（10.2 MB，来自本机知识库、项目文档与依赖包文档），两版使用同一目录、同一查询
+      <code>docker</code>（命中 121 条）。端到端时间从输入完成算到结果列表稳定渲染；纯检索不含 220 ms 防抖与 DOM 渲染。
+    </p>
+    <div class="panel">
+      <table>
+        <thead><tr><th>口径</th><th class="num">Electron</th><th class="num">Tauri</th><th class="num">变化</th></tr></thead>
+        <tbody>
+          <tr><td>端到端：输入完成 → 首条结果渲染</td><td class="num">409 ms</td><td class="num">409 ms</td><td class="num">0%</td></tr>
+          <tr><td>端到端：输入完成 → 结果稳定</td><td class="num">725 ms</td><td class="num">712 ms</td><td class="num">−2%</td></tr>
+          <tr><td>纯检索：<code>docker</code>（121 条，扫描全部 1,079 文件）</td><td class="num">86.3 ms</td><td class="num">47.4 ms</td><td class="num">−45%</td></tr>
+          <tr><td>纯检索：<code>数据</code>（300 条上限，扫描 156 文件）</td><td class="num">39.8 ms</td><td class="num">19.0 ms</td><td class="num">−52%</td></tr>
+        </tbody>
+      </table>
+      <div class="bars" style="margin-top:18px">
+        <div class="bar-row"><div class="name">纯检索 121 条</div><div class="track"><div class="fill e" style="width:100%"></div></div><div class="val">E 86.3 ms</div></div>
+        <div class="bar-row"><div class="name"></div><div class="track"><div class="fill t" style="width:55%"></div></div><div class="val">T 47.4 ms</div></div>
+        <div class="bar-row"><div class="name">端到端稳定</div><div class="track"><div class="fill e" style="width:100%"></div></div><div class="val">E 725 ms</div></div>
+        <div class="bar-row"><div class="name"></div><div class="track"><div class="fill t" style="width:98%"></div></div><div class="val">T 712 ms</div></div>
+      </div>
+      <p class="kpi-note">
+        用户感知到的搜索耗时两版几乎一样，因为两版都固定延迟 220 ms 再发起查询，随后还要渲染 121 条结果。
+        把 UI 噪声剥掉后，Rust 的扫描 + 解码速度约为 Node/JS 的 1.8–2.2 倍。
+        Electron 的纯检索通过 DevTools 协议调用真实的 <code>window.api.searchFolder</code>（包含 IPC）；
+        Tauri 的纯检索使用从 <code>main.rs</code> 原样复制的同一算法编译的独立程序（不含 IPC，差异在 1 ms 量级）。
+      </p>
+    </div>
+
+    <h3>4.4 PDF 导出：结果并不可直接等价</h3>
+    <div class="panel">
+      <table>
+        <thead><tr><th>指标</th><th class="num">Electron</th><th class="num">Tauri</th></tr></thead>
+        <tbody>
+          <tr><td>确认保存 → 文件出现</td><td class="num">1340 ms</td><td class="num">2403 ms</td></tr>
+          <tr><td>确认保存 → 文件写完</td><td class="num">1604 ms</td><td class="num">2907 ms</td></tr>
+          <tr><td>输出页数（同一文档）</td><td class="num">40 页</td><td class="num">62 页</td></tr>
+          <tr><td>输出体积</td><td class="num">1.99 MB</td><td class="num">4.42 MB</td></tr>
+          <tr><td>折算每页耗时</td><td class="num">40.1 ms / 页</td><td class="num">46.9 ms / 页</td></tr>
+        </tbody>
+      </table>
+      <p class="kpi-note">
+        两版的 PDF 实现不同：Electron 用 <code>webContents.printToPDF</code> 直接按 A4 排版；
+        Tauri 在 <code>pdf.rs</code> 中通过 WKWebView <code>createPDF</code> 逐屏切片，再合成 A4 文档。
+        因此页数（40 vs 62）与文件大小（1.99 MB vs 4.42 MB）不同，总耗时不能直接判定谁更快；
+        按“每页”折算后差距缩小到约 17%。这是本次对比中最不适合用单一秒数下结论的项目。
+      </p>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="no">05</span> 测量方法、样本与局限</h2>
+    <div class="panel">
+      <div class="grid2">
+        <div>
+          <h3 style="margin-top:0">测量方法</h3>
+          <ul class="clean">
+            <li><strong>冷启动</strong>：直接启动可执行文件，Swift 探针每 8–12 ms 截取窗口并计算“非背景像素比例”；记录窗口出现、首帧（≥2%）、稳定帧（连续 300 ms 变化 &lt;0.15）。重复 5 次取中位数。</li>
+            <li><strong>内存</strong>：<code>ps -o rss</code> 求和。Electron 按 bundle 路径匹配全部主/辅助进程；Tauri 为应用进程 + 启动前后新增的 WebKit（WebContent / GPU / Networking）进程。重复 3 次。</li>
+            <li><strong>搜索</strong>：以真实键盘事件输入 <code>docker</code>，截图差分检测结果列表出现与稳定；纯检索分别用 CDP（Electron 真实 IPC）与同算法 Rust 独立程序（Tauri）测 5 次。</li>
+            <li><strong>PDF</strong>：打开同一篇 70 KB 文档，触发导出，确认保存对话框后轮询目标文件直到大小稳定；重复 3 次。</li>
+            <li>窗口统一 1080 × 760；屏幕 1470 × 956 pt @2x；测量期间关闭其他新增窗口。</li>
+          </ul>
+        </div>
+        <div>
+          <h3 style="margin-top:0">无法直接测到 / 需要保留的项</h3>
+          <ul class="clean">
+            <li><strong>“可交互”没有精确到输入延迟</strong>：以“首屏稳定帧”近似，并另行验证文件夹加载、打开 10 个标签、搜索、PDF 导出均可正常操作。</li>
+            <li><strong>系统缓存未清理</strong>：无 root 权限执行 <code>purge</code>；Electron 首次运行明显更慢（窗口 1.98 s、稳定 3.46 s），因此采用后续 5 次热缓存数据。真实“重启后第一次打开”会高于本文数字。</li>
+            <li><strong>Tauri 的 WebKit 进程为系统共享 XPC</strong>：按“启动后新增 PID”归因，存在极小概率复用系统进程；3 次结果稳定（185.5–186.2 MB），但严格意义上不如 Electron 的进程树归属精确。</li>
+            <li><strong>中文查询未做端到端</strong>：本机输入法为拼音，自动化输入中文会触发候选词与额外空格；端到端统一用 ASCII 查询。核心检索已额外用中文 <code>数据</code> 验证。</li>
+            <li><strong>Electron 的 dmg 是本地生成</strong>：仓库未提供已发布 Electron 安装包，使用 <code>hdiutil UDZO</code> 打包，压缩算法与 electron-builder 默认值可能略有差异；<code>.app</code> 与安装占用不受影响。</li>
+            <li><strong>两版 PDF 分页不同</strong>，总耗时不可等价；已给出每页耗时作为参考。</li>
+            <li><strong>Tauri 多文档标签数</strong>：通过文件树点击 10 次打开，截图中首个标签可能被滚动隐藏；Electron 经 CDP 确认 10 个标签。Tauri 侧按 10 次点击执行，内存对比以同一批文档为准。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="no">06</span> 怎么解读这组数字</h2>
+    <div class="panel">
+      <ul class="clean" style="font-size:14px">
+        <li><strong>迁移最确定的收益是“分发与常驻成本”</strong>：安装包缩小 42 倍、安装占用缩小 28 倍、空闲内存减少约 56%。对桌面 Markdown 阅读器这类“轻应用”，这是最贴近用户感受的改善。</li>
+        <li><strong>启动速度并没有想象中碾压</strong>：首屏首帧只快 15 ms，稳定帧快约 200 ms。Electron 的窗口延迟显示策略把“窗口出现”推迟到了首帧，看起来慢，但内容到达时间相近。</li>
+        <li><strong>Rust 的计算优势真实存在，但被交互设计掩盖</strong>：纯检索快约 2 倍；端到端因 220 ms 防抖 + 结果渲染而几乎打平。若未来做“边输入边搜索”或更大语料，Rust 的优势才会直接体现。</li>
+        <li><strong>PDF 是迁移中“重写成本”最高的部分</strong>：为了在没有 Chromium 打印管线的情况下保持样式，Tauri 版采用切片合成，导致页数更多、文件更大、总耗时更长。这不是运行时慢，而是实现策略不同。</li>
+        <li><strong>代价是代码量 +29%、后端 +60%</strong>：原生菜单、对话框、图片协议、PDF、搜索都要自己实现。迁移适合“愿意用工程复杂度换分发体积与内存”的项目。</li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="no">07</span> 原始数据</h2>
+    <div class="panel">
+      <h3 style="margin-top:0">冷启动逐次（ms，相对进程启动）</h3>
+      <table>
+        <thead><tr><th>应用</th><th class="num">#1</th><th class="num">#2</th><th class="num">#3</th><th class="num">#4</th><th class="num">#5</th><th class="num">中位数</th></tr></thead>
+        <tbody>
+          <tr><td>Electron · 窗口/首帧</td><td class="num">420</td><td class="num">463</td><td class="num">464</td><td class="num">467</td><td class="num">462</td><td class="num">463</td></tr>
+          <tr><td>Electron · 稳定</td><td class="num">1025</td><td class="num">1034</td><td class="num">1051</td><td class="num">1057</td><td class="num">1051</td><td class="num">1051</td></tr>
+          <tr><td>Tauri · 窗口</td><td class="num">281</td><td class="num">291</td><td class="num">292</td><td class="num">299</td><td class="num">300</td><td class="num">292</td></tr>
+          <tr><td>Tauri · 首帧</td><td class="num">469</td><td class="num">440</td><td class="num">448</td><td class="num">446</td><td class="num">448</td><td class="num">448</td></tr>
+          <tr><td>Tauri · 稳定</td><td class="num">928</td><td class="num">849</td><td class="num">816</td><td class="num">832</td><td class="num">890</td><td class="num">849</td></tr>
+        </tbody>
+      </table>
+
+      <h3>内存逐次（MB）</h3>
+      <table>
+        <thead><tr><th>应用 / 场景</th><th class="num">#1</th><th class="num">#2</th><th class="num">#3</th><th class="num">中位数</th></tr></thead>
+        <tbody>
+          <tr><td>Electron · 空闲</td><td class="num">419.5</td><td class="num">419.5</td><td class="num">418.5</td><td class="num">419.5</td></tr>
+          <tr><td>Tauri · 空闲</td><td class="num">186.2</td><td class="num">185.5</td><td class="num">185.6</td><td class="num">185.6</td></tr>
+          <tr><td>Electron · 10 文档</td><td class="num">496.2</td><td class="num">494.7</td><td class="num">494.4</td><td class="num">494.7</td></tr>
+          <tr><td>Tauri · 10 文档</td><td class="num">310.0</td><td class="num">302.4</td><td class="num">300.5</td><td class="num">302.4</td></tr>
+        </tbody>
+      </table>
+
+      <h3>搜索逐次（ms）</h3>
+      <table>
+        <thead><tr><th>应用 / 口径</th><th class="num">#1</th><th class="num">#2</th><th class="num">#3</th><th class="num">中位数</th></tr></thead>
+        <tbody>
+          <tr><td>Electron · 端到端首条</td><td class="num">434</td><td class="num">409</td><td class="num">403</td><td class="num">409</td></tr>
+          <tr><td>Electron · 端到端稳定</td><td class="num">736</td><td class="num">725</td><td class="num">705</td><td class="num">725</td></tr>
+          <tr><td>Tauri · 端到端首条</td><td class="num">409</td><td class="num">406</td><td class="num">418</td><td class="num">409</td></tr>
+          <tr><td>Tauri · 端到端稳定</td><td class="num">729</td><td class="num">699</td><td class="num">712</td><td class="num">712</td></tr>
+          <tr><td>Electron · 纯检索 docker（5 次）</td><td class="num">86.3</td><td class="num">83.2</td><td class="num">83.4</td><td class="num">86.3</td></tr>
+          <tr><td>Electron · 纯检索 数据（5 次）</td><td class="num">45.8</td><td class="num">35.9</td><td class="num">39.8</td><td class="num">39.8</td></tr>
+          <tr><td>Tauri · 纯检索 docker（热，4 次）</td><td class="num">47.7</td><td class="num">47.6</td><td class="num">47.1</td><td class="num">47.4</td></tr>
+          <tr><td>Tauri · 纯检索 数据（热，4 次）</td><td class="num">23.1</td><td class="num">19.6</td><td class="num">18.3</td><td class="num">19.0</td></tr>
+        </tbody>
+      </table>
+      <p class="kpi-note">* 纯检索每项各测 5 次，表中仅列前 3 个热数据；中位数按全部热数据计算。Tauri 首轮为冷缓存（docker 106.2 ms、数据 47.7 ms），已剔除并单独说明。</p>
+
+      <h3>PDF 逐次（ms）</h3>
+      <table>
+        <thead><tr><th>应用 / 阶段</th><th class="num">#1</th><th class="num">#2</th><th class="num">#3</th><th class="num">中位数</th></tr></thead>
+        <tbody>
+          <tr><td>Electron · 确认 → 出现文件</td><td class="num">1344</td><td class="num">1340</td><td class="num">1283</td><td class="num">1340</td></tr>
+          <tr><td>Electron · 确认 → 写完</td><td class="num">1610</td><td class="num">1604</td><td class="num">1562</td><td class="num">1604</td></tr>
+          <tr><td>Tauri · 确认 → 出现文件</td><td class="num">2410</td><td class="num">2403</td><td class="num">2403</td><td class="num">2403</td></tr>
+          <tr><td>Tauri · 确认 → 写完</td><td class="num">2911</td><td class="num">2906</td><td class="num">2907</td><td class="num">2907</td></tr>
+        </tbody>
+      </table>
+      <p class="kpi-note">
+        原始 JSON、截图与每轮元数据保存在 <code>benchmark/raw/</code>，可直接复核。
+      </p>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="no">08</span> 可复现信息</h2>
+    <div class="panel">
+      <table>
+        <tbody>
+          <tr><th style="width:180px">Electron 源码</th><td><code>github.com/ZiqianStars/yejian</code> @ <code>3038352</code>（初始提交），临时目录检出，未改动当前仓库</td></tr>
+          <tr><th>Electron 打包</th><td><code>@electron/packager</code>，asar，darwin/arm64，Electron 44.12.2；dmg 用 <code>hdiutil -format UDZO</code></td></tr>
+          <tr><th>Tauri 产物</th><td>仓库 v0.1.1 发布 dmg / app.zip；校验与 <code>/Applications/页见.app</code> 二进制 SHA-256 一致</td></tr>
+          <tr><th>语料</th><td>本机真实 Markdown 1,079 个 / 10.2 MB；内存样本为 10 个 70 KB–16 KB 的长文档</td></tr>
+          <tr><th>测量工具</th><td>自写 Swift 探针（窗口截图差分、按键、AX/文件轮询）+ AppleScript + CDP；每个场景 3–5 次</td></tr>
+          <tr><th>当前仓库状态</th><td>未修改源码、未切换分支、未 push；仅新增 <code>benchmark/</code> 报告目录</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <p class="foot">
+    页见 Electron → Tauri 迁移实测 · 2026-12-21 · 所有数字为本机实测，方法见第 05 节。文件路径：benchmark/report.html
+  </p>
+</div>
+</body>
+</html>
